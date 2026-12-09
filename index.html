@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>D-BRAYE999</title>
+<link rel="icon" href="icono.png">
+<style>
+  :root { --rojo: #c8101e; --plata: #c9ced6; --gris: #1d1e23; --borde: #3a3c44; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--plata); font: 13px/1.4 ui-monospace, Consolas, "Courier New", monospace; overflow: hidden; }
+  body { display: flex; flex-direction: column; }
+  #area { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+  #pantalla { display: block; touch-action: none; background: #000; outline: none; }
+  #barra-abajo { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-top: 1px solid #2a0408; background: #050505; }
+  #barra-abajo .marca { color: var(--rojo); letter-spacing: 2px; margin-right: auto; font-weight: bold; }
+  button { font: inherit; color: var(--plata); background: var(--gris); border: 1px solid var(--borde); padding: 3px 10px; cursor: pointer; letter-spacing: 1px; }
+  button:hover { border-color: var(--rojo); color: #fff; }
+  #carga, #fin { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; z-index: 5; text-align: center; padding: 20px; }
+  #carga h1, #fin h1 { color: #fff; letter-spacing: 6px; font-size: 26px; margin: 0; text-shadow: 0 0 12px var(--rojo); }
+  .riel { width: min(360px, 80vw); height: 4px; background: #1a1a1a; }
+  #barra { width: 0; height: 100%; background: var(--rojo); box-shadow: 0 0 8px var(--rojo); transition: width .15s; }
+  #carga-txt { color: #8a9098; max-width: 520px; }
+  #archivos { position: fixed; inset: 0; background: rgba(0,0,0,.82); display: flex; align-items: center; justify-content: center; z-index: 4; }
+  #archivos .caja { width: min(560px, 94vw); max-height: 84vh; overflow: auto; background: #0b0b0d; border: 1px solid var(--borde); border-top: 2px solid var(--rojo); padding: 14px 16px; }
+  #archivos .cab { display: flex; justify-content: space-between; align-items: center; color: #fff; letter-spacing: 2px; }
+  #archivos h3 { color: var(--rojo); font-size: 12px; letter-spacing: 2px; margin: 14px 0 4px; text-transform: uppercase; }
+  .fila { display: flex; gap: 10px; align-items: center; padding: 3px 0; border-bottom: 1px solid #16171b; }
+  .fila span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fila em { color: #6a6e76; font-style: normal; }
+  #aviso { position: fixed; right: 10px; bottom: 40px; background: #0b0b0d; border: 1px solid var(--rojo); padding: 8px 10px; display: flex; gap: 10px; align-items: center; z-index: 3; }
+  #aviso[hidden], #carga[hidden], #fin[hidden], #archivos[hidden] { display: none; }
+  .x { padding: 3px 8px; }
+</style>
+</head>
+<body>
+<div id="area"><canvas id="pantalla" width="640" height="480"></canvas></div>
+<div id="barra-abajo">
+  <span class="marca">D-BRAYE999</span>
+  <button id="b-importar" title="Agregar MP3 o WAV de tu equipo (o arrástralos a la ventana)">IMPORTAR</button>
+  <button id="b-archivos" title="Descargar canciones, grabaciones y proyectos">ARCHIVOS</button>
+  <button id="b-pantalla" title="Pantalla completa">⛶</button>
+</div>
+<input id="elegir" type="file" multiple accept=".mp3,.wav,audio/mpeg,audio/wav,audio/x-wav" hidden>
+<div id="aviso" hidden></div>
+<div id="archivos" hidden><div class="caja">
+  <div class="cab"><span>ARCHIVOS</span><button id="cerrar-archivos">×</button></div>
+  <div id="lista"></div>
+</div></div>
+<div id="carga"><h1>D-BRAYE999</h1><div class="riel"><div id="barra"></div></div><div id="carga-txt">cargando...</div></div>
+<div id="fin" hidden><h1>D-BRAYE999</h1><div>Sesión guardada en este navegador.</div><button onclick="location.reload()">ABRIR OTRA VEZ</button></div>
+<script src="d4a.js?v=26"></script>
+</body>
+</html>

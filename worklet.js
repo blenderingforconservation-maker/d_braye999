@@ -1,0 +1,23 @@
+// worklet.js - salida de sonido de D-BRAYE999 web: una cola de bloques estereo de 16 bits.
+// La app (d4a.js) manda bloques; aqui se tocan en orden. Cada ~10 ms se avisa cuanto queda en cola.
+class D4AOut extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.q = []; this.off = 0; this.queued = 0; this.got = 0; this.n = 0;
+    this.port.onmessage = (e) => { const b = e.data; this.q.push(b); this.queued += b.length >> 1; this.got += b.length >> 1; };
+  }
+  process(inputs, outputs) {
+    const L = outputs[0][0], R = outputs[0][1] || outputs[0][0];
+    let i = 0;
+    while (i < L.length && this.q.length) {
+      const b = this.q[0];
+      while (i < L.length && this.off < b.length) { L[i] = b[this.off] / 32768; R[i] = b[this.off + 1] / 32768; this.off += 2; i++; }
+      if (this.off >= b.length) { this.q.shift(); this.off = 0; }
+    }
+    this.queued -= i;
+    for (; i < L.length; i++) { L[i] = 0; R[i] = 0; }
+    if (++this.n >= 4) { this.n = 0; this.port.postMessage([this.queued, this.got]); }
+    return true;
+  }
+}
+registerProcessor('d4a-out', D4AOut);
