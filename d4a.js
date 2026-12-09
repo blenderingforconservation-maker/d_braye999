@@ -3,7 +3,7 @@
 // toques, control (gamepad) e importacion / descarga de audios.
 'use strict';
 (() => {
-const VERSION = '26.2';                    // cambia en cada version: el navegador no usa archivos viejos
+const VERSION = '26.3';                    // cambia en cada version: el navegador no usa archivos viejos
 const ROOT = '/mnt/sdcard';
 const KEEP = ROOT + '/';                 // lo que se guarda en el navegador (menos .tmp)
 const $ = (id) => document.getElementById(id);
@@ -129,6 +129,7 @@ const env = {
   js_stat(pp) { const p = norm(cstr(pp)); return dirs.has(p) ? 0o40755 : files.has(p) ? 0o100644 : -1; },
   js_now: () => performance.now(),
   js_quit() { quit(); },
+  js_open_url(p) { const u = cstr(p); if (/^https:\/\//.test(u)) window.open(u, '_blank', 'noopener'); },
   js_present(px, w, h) {
     if (cv.width !== w) { cv.width = w; cv.height = h; img = null; fit(); }
     if (!img) img = new ImageData(w, h);
@@ -139,6 +140,7 @@ const env = {
   js_audio_latency: () => audioQueued() + outLat(),
   js_audio_write(s, frames) {
     const b = new Int16Array(frames * 2); b.set(new Int16Array(mem.buffer, s, frames * 2));
+    if (!ac || ac.state !== 'running') return;          // sin permiso de sonido todavia: se descarta
     sent += frames;
     if (node) node.port.postMessage(b, [b.buffer]); else if (spq) { spq.push(b); spQueued += frames; }
   },
@@ -158,7 +160,7 @@ window.addEventListener('resize', fit);
 // ------------------------------------------------------------------ sonido
 const TARGET = 4096;                     // ~85 ms en cola: sin cortes aunque el navegador se atrase un poco
 let ac = null, node = null, sent = 0, wq = 0, wgot = 0, spq = null, spQueued = 0;
-function audioQueued() { if (!ac) return 0; if (node) return wq + (sent - wgot); return spQueued; }
+function audioQueued() { if (!ac || ac.state !== 'running') return 0; if (node) return wq + (sent - wgot); return spQueued; }
 function outLat() { return ac ? Math.round(((ac.outputLatency || 0) + (ac.baseLatency || 0)) * 48000) : 0; }
 function audioCreate() {             // dentro del toque de INICIAR: el navegador deja sonar
   try {
@@ -311,7 +313,7 @@ function quit() {
   if (ac) ac.suspend();
   $('fin').hidden = false;
 }
-function fatal(msg) { $('carga-txt').textContent = msg; $('carga').hidden = false; $('botones').hidden = true; $('reintentar').hidden = false; }
+function fatal(msg) { $('carga-txt').textContent = msg; $('carga').hidden = false; $('reintentar').hidden = false; }
 document.addEventListener('visibilitychange', () => { if (document.hidden && W && running) { W.web_hide(); step(); } });
 window.addEventListener('pagehide', () => { if (W && running) { W.web_hide(); step(); } });
 
@@ -376,7 +378,6 @@ function idbSafe() { return Promise.race([idb(), new Promise((r) => setTimeout((
 function restoreSafe() { return Promise.race([restore(), new Promise((r) => setTimeout(() => r(0), 8000))]); }
 async function main() {
   const bar = $('barra'), txt = $('carga-txt');
-  $('b-insta').onclick = () => window.open('https://www.instagram.com/asteroidae9999', '_blank', 'noopener');
   try {
     if (location.protocol === 'file:') throw new Error('file');
     man = await (await fetch('sonidos/manifiesto.json?v=' + VERSION, { cache: 'no-cache' })).json();
@@ -394,11 +395,11 @@ async function main() {
     const { instance } = await WebAssembly.instantiate(bin, { env });
     W = instance.exports; mem = W.memory;
     background();
-    bar.style.width = '100%'; txt.textContent = 'listo';
-    $('botones').hidden = false; $('b-iniciar').focus();
-    await new Promise((r) => { $('b-iniciar').onclick = r; });
+    // el sonido: el navegador lo deja sonar despues del primer toque o tecla (la intro empieza muda si no)
     audioCreate();
-    await audioInit();
+    await Promise.race([audioInit(), new Promise((r) => setTimeout(r, 3000))]);
+    const unlock = () => { if (ac && ac.state !== 'running') ac.resume().catch(() => {}); };
+    ['pointerdown', 'keydown', 'touchend'].forEach((ev) => window.addEventListener(ev, unlock, { capture: true }));
     $('carga').hidden = true;
     fit();
     running = true;
