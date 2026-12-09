@@ -14,11 +14,19 @@
   #area { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
   #pantalla { display: block; touch-action: none; background: #000; outline: none; }
   #barra-abajo { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-top: 1px solid #2a0408; background: #050505; }
-  #barra-abajo .marca { color: var(--rojo); letter-spacing: 2px; margin-right: auto; font-weight: bold; }
+  #barra-abajo .marca { color: var(--rojo); letter-spacing: 2px; font-weight: bold; }
+  #estado { margin-right: auto; color: #6a6e76; padding-left: 10px; }
   button { font: inherit; color: var(--plata); background: var(--gris); border: 1px solid var(--borde); padding: 3px 10px; cursor: pointer; letter-spacing: 1px; }
   button:hover { border-color: var(--rojo); color: #fff; }
   #carga, #fin { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; z-index: 5; text-align: center; padding: 20px; }
   #carga h1, #fin h1 { color: #fff; letter-spacing: 6px; font-size: 26px; margin: 0; text-shadow: 0 0 12px var(--rojo); }
+  #logo { width: 72px; height: 72px; image-rendering: pixelated; filter: drop-shadow(0 0 10px rgba(200,16,30,.6)); }
+  .sub { color: #6a6e76; letter-spacing: 4px; margin-top: -8px; }
+  #botones { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }
+  #botones button { display: inline-flex; align-items: center; gap: 8px; padding: 10px 22px; font-size: 14px; letter-spacing: 3px; }
+  #botones .rojo { background: #8a0010; border-color: #ff2a3a; color: #fff; box-shadow: 0 0 14px rgba(200,16,30,.55); }
+  #botones .rojo:hover { background: #a80014; }
+  #botones[hidden], #reintentar[hidden] { display: none; }
   .riel { width: min(360px, 80vw); height: 4px; background: #1a1a1a; }
   #barra { width: 0; height: 100%; background: var(--rojo); box-shadow: 0 0 8px var(--rojo); transition: width .15s; }
   #carga-txt { color: #8a9098; max-width: 520px; }
@@ -37,7 +45,7 @@
 <body>
 <div id="area"><canvas id="pantalla" width="640" height="480"></canvas></div>
 <div id="barra-abajo">
-  <span class="marca">D-BRAYE999</span>
+  <span class="marca">D-BRAYE999</span><span id="estado"></span>
   <button id="b-importar" title="Agregar MP3 o WAV de tu equipo (o arrástralos a la ventana)">IMPORTAR</button>
   <button id="b-archivos" title="Descargar canciones, grabaciones y proyectos">ARCHIVOS</button>
   <button id="b-pantalla" title="Pantalla completa">⛶</button>
@@ -48,8 +56,18 @@
   <div class="cab"><span>ARCHIVOS</span><button id="cerrar-archivos">×</button></div>
   <div id="lista"></div>
 </div></div>
-<div id="carga"><h1>D-BRAYE999</h1><div class="riel"><div id="barra"></div></div><div id="carga-txt">cargando...</div></div>
+<div id="carga">
+  <h1>D-BRAYE999</h1>
+  <div class="sub">sampler &middot; beatmaker &middot; v26.2</div>
+  <div class="riel"><div id="barra"></div></div>
+  <div id="carga-txt">cargando...</div>
+  <div id="botones" hidden>
+    <button id="b-iniciar" class="rojo">INICIAR</button>
+    <button id="b-insta" title="Instagram @asteroidae9999"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="6.5" r="1.3" fill="currentColor"/></svg>@asteroidae9999</button>
+  </div>
+  <button id="reintentar" hidden onclick="location.reload()">REINTENTAR</button>
+</div>
 <div id="fin" hidden><h1>D-BRAYE999</h1><div>Sesión guardada en este navegador.</div><button onclick="location.reload()">ABRIR OTRA VEZ</button></div>
-<script src="d4a.js?v=26"></script>
+<script src="d4a.js?v=26.2"></script>
 </body>
 </html>

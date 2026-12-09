@@ -3,7 +3,7 @@
 // toques, control (gamepad) e importacion / descarga de audios.
 'use strict';
 (() => {
-const VERSION = '26';                    // cambia en cada version: el navegador no usa archivos viejos
+const VERSION = '26.2';                    // cambia en cada version: el navegador no usa archivos viejos
 const ROOT = '/mnt/sdcard';
 const KEEP = ROOT + '/';                 // lo que se guarda en el navegador (menos .tmp)
 const $ = (id) => document.getElementById(id);
@@ -44,7 +44,7 @@ function restore() {
     r.onsuccess = () => {
       const c = r.result; if (!c) return res(n);
       const p = c.key, v = c.value;
-      if (v === 'dir') dirs.add(p); else { files.set(p, { d: new Uint8Array(v), n: v.byteLength }); mkdirsQuiet(parent(p)); n++; }
+      if (v === 'dir') dirs.add(p); else { files.set(p, { d: new Uint8Array(v), n: v.byteLength, own: 1 }); mkdirsQuiet(parent(p)); n++; }
       c.continue();
     };
     r.onerror = () => res(n);
@@ -68,6 +68,7 @@ const env = {
     }
     if (flags & SO_DIRECTORY) return -1;
     let f = files.get(p);
+    if (f && !f.d && !(flags & SO_CREAT_TRUNC)) { pendingHit(); return -1; }   // instrumento que aun se descarga
     if (flags & SO_CREAT_TRUNC) {
       if (!dirs.has(parent(p))) mkdirs(parent(p));
       f = { d: new Uint8Array(4096), n: 0 }; files.set(p, f);
@@ -159,11 +160,15 @@ const TARGET = 4096;                     // ~85 ms en cola: sin cortes aunque el
 let ac = null, node = null, sent = 0, wq = 0, wgot = 0, spq = null, spQueued = 0;
 function audioQueued() { if (!ac) return 0; if (node) return wq + (sent - wgot); return spQueued; }
 function outLat() { return ac ? Math.round(((ac.outputLatency || 0) + (ac.baseLatency || 0)) * 48000) : 0; }
-async function audioInit() {
+function audioCreate() {             // dentro del toque de INICIAR: el navegador deja sonar
   try {
     ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000, latencyHint: 'interactive' });
-  } catch (e) { try { ac = new AudioContext(); } catch (e2) { ac = null; return; } }
-  if (ac.audioWorklet) {
+  } catch (e) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e2) { ac = null; } }
+  if (ac && ac.resume) ac.resume().catch(() => {});
+}
+async function audioInit() {
+  if (!ac) return;
+  if (ac.audioWorklet && window.isSecureContext) {
     try {
       await ac.audioWorklet.addModule('worklet.js?v=' + VERSION);
       node = new AudioWorkletNode(ac, 'd4a-out', { numberOfInputs: 0, outputChannelCount: [2] });
@@ -199,7 +204,7 @@ const KEYS = { Escape: 1, Digit1: 2, Digit2: 3, Digit3: 4, Digit4: 5, Digit5: 6,
   ArrowLeft: 105, ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109, Insert: 110, Delete: 111,
   MetaLeft: 125, MetaRight: 126, ContextMenu: 127 };
 function onKey(e, down) {
-  if (!W || e.target.tagName === 'INPUT' || modalOpen()) return;
+  if (!running || e.target.tagName === 'INPUT' || modalOpen()) return;
   const c = KEYS[e.code]; if (!c) return;
   if (e.code === 'F11' || (e.code === 'F12' && down && e.ctrlKey && e.shiftKey)) return;   // pantalla completa / herramientas
   e.preventDefault(); wake();
@@ -208,17 +213,17 @@ function onKey(e, down) {
 }
 window.addEventListener('keydown', (e) => onKey(e, true));
 window.addEventListener('keyup', (e) => onKey(e, false));
-window.addEventListener('blur', () => { if (W) W.web_blur(); });
+window.addEventListener('blur', () => { if (running) W.web_blur(); });
 
 // ------------------------------------------------------------------ raton y toques
 const ids = new Map();
 function tid(e) { if (!ids.has(e.pointerId)) { let i = 1; const used = new Set(ids.values()); while (used.has(i)) i++; ids.set(e.pointerId, i); } return ids.get(e.pointerId); }
 function pos(e) { const r = cv.getBoundingClientRect(); return [Math.round((e.clientX - r.left) * cv.width / r.width), Math.round((e.clientY - r.top) * cv.height / r.height)]; }
-cv.addEventListener('pointerdown', (e) => { if (!W) return; e.preventDefault(); wake(); cv.setPointerCapture(e.pointerId); const [x, y] = pos(e); W.web_touch(0, tid(e), x, y); step(); });
-cv.addEventListener('pointermove', (e) => { if (!W || !ids.has(e.pointerId)) return; const [x, y] = pos(e); W.web_touch(1, tid(e), x, y); });
-const up = (e) => { if (!W || !ids.has(e.pointerId)) return; const [x, y] = pos(e); W.web_touch(2, tid(e), x, y); ids.delete(e.pointerId); step(); };
+cv.addEventListener('pointerdown', (e) => { if (!running) return; e.preventDefault(); wake(); cv.setPointerCapture(e.pointerId); const [x, y] = pos(e); W.web_touch(0, tid(e), x, y); step(); });
+cv.addEventListener('pointermove', (e) => { if (!running || !ids.has(e.pointerId)) return; const [x, y] = pos(e); W.web_touch(1, tid(e), x, y); });
+const up = (e) => { if (!running || !ids.has(e.pointerId)) return; const [x, y] = pos(e); W.web_touch(2, tid(e), x, y); ids.delete(e.pointerId); step(); };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-cv.addEventListener('wheel', (e) => { if (!W) return; e.preventDefault(); if (e.deltaY) W.web_touch(3, 0, 0, e.deltaY > 0 ? 1 : -1); }, { passive: false });
+cv.addEventListener('wheel', (e) => { if (!running) return; e.preventDefault(); if (e.deltaY) W.web_touch(3, 0, 0, e.deltaY > 0 ? 1 : -1); }, { passive: false });
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ------------------------------------------------------------------ control (gamepad estandar)
@@ -306,36 +311,93 @@ function quit() {
   if (ac) ac.suspend();
   $('fin').hidden = false;
 }
-function fatal(msg) { $('carga-txt').textContent = msg; $('carga').hidden = false; }
+function fatal(msg) { $('carga-txt').textContent = msg; $('carga').hidden = false; $('botones').hidden = true; $('reintentar').hidden = false; }
 document.addEventListener('visibilitychange', () => { if (document.hidden && W && running) { W.web_hide(); step(); } });
 window.addEventListener('pagehide', () => { if (W && running) { W.web_hide(); step(); } });
 
-// ------------------------------------------------------------------ arranque: paquetes de sonidos + guardado + wasm
-async function fetchBytes(url, onp) {
-  const r = await fetch(url); if (!r.ok) throw new Error(url + ': ' + r.status);
-  const total = +r.headers.get('content-length') || 0;
-  if (!r.body || !total) { const b = new Uint8Array(await r.arrayBuffer()); onp(b.length); return b; }
-  const out = new Uint8Array(total); let n = 0; const rd = r.body.getReader();
-  for (;;) { const { done, value } = await rd.read(); if (done) break; out.set(value, n); n += value.length; onp(value.length); }
-  return n === total ? out : out.subarray(0, n);
+// ------------------------------------------------------------------ arranque
+// 1) programa + kits (~6 MB)  2) boton INICIAR (activa el sonido)  3) instrumentos en segundo plano.
+// Cada descarga se reintenta si falla o se queda quieta; nada depende del largo que diga el servidor.
+const STALL_MS = 15000, TRIES = 5;
+async function fetchOnce(url, onp) {
+  const ctl = new AbortController(); let timer = setTimeout(() => ctl.abort(), STALL_MS), got = 0;
+  try {
+    const r = await fetch(url, { signal: ctl.signal, cache: 'no-cache' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const parts = [];
+    if (r.body && r.body.getReader) {
+      const rd = r.body.getReader();
+      for (;;) {
+        const { done, value } = await rd.read(); if (done) break;
+        clearTimeout(timer); timer = setTimeout(() => ctl.abort(), STALL_MS);
+        parts.push(value); got += value.length; onp(value.length);
+      }
+    } else { const b = new Uint8Array(await r.arrayBuffer()); parts.push(b); got = b.length; onp(b.length); }
+    const out = new Uint8Array(got); let n = 0; for (const p of parts) { out.set(p, n); n += p.length; }
+    return out;
+  } catch (e) { onp(-got); throw e; } finally { clearTimeout(timer); }
 }
+async function fetchBytes(url, onp, size) {
+  let last;
+  for (let t = 1; t <= TRIES; t++) {
+    try {
+      const b = await fetchOnce(url + (url.includes('?') ? '&' : '?') + 'v=' + VERSION + (t > 1 ? '&r=' + t : ''), onp);
+      if (size && b.length !== size) throw new Error('llegó incompleto (' + b.length + ' de ' + size + ')');
+      return b;
+    } catch (e) { last = e; console.warn(url, 'intento', t, e); await new Promise((r) => setTimeout(r, 800 * t)); }
+  }
+  throw new Error(url.split('?')[0] + ': ' + (last && last.name === 'AbortError' ? 'la descarga se detuvo' : last && last.message));
+}
+let man = null, bgDone = 0, bgTotal = 0, bgReady = true;
+function packInto(k, d) { for (const [path, pk, off, n] of man.archivos) if (pk === k) { const p = ROOT + '/' + path; const f = files.get(p); if (f && !f.d && !f.own) { f.d = d.subarray(off, off + n); f.n = n; } } }
+function pendingHit() {
+  const pct = bgTotal ? Math.floor(bgDone * 100 / bgTotal) : 0;
+  aviso('Instrumentos descargándose (' + pct + '%). Prueba en unos segundos.');
+}
+function aviso(msg) {
+  const t = $('aviso'); t.innerHTML = '';
+  const s = document.createElement('span'); s.textContent = msg;
+  const x = document.createElement('button'); x.textContent = '×'; x.className = 'x'; x.onclick = () => (t.hidden = true);
+  t.append(s, x); t.hidden = false; clearTimeout(aviso.t); aviso.t = setTimeout(() => (t.hidden = true), 5000);
+}
+async function background() {
+  const bg = man.paquetes.map((p, k) => [p, k]).filter(([p]) => p.fondo);
+  bgTotal = bg.reduce((a, [p]) => a + p.bytes, 0); bgReady = !bg.length;
+  const st = $('estado');
+  for (const [p, k] of bg) {
+    try {
+      const d = await fetchBytes('sonidos/' + p.nombre, (n) => { bgDone += n; st.textContent = 'instrumentos ' + Math.floor(bgDone * 100 / bgTotal) + '%'; }, p.bytes);
+      packInto(k, d);
+    } catch (e) { st.textContent = 'instrumentos: error (recarga la página)'; console.error(e); return; }
+  }
+  bgReady = true; st.textContent = '';
+}
+function idbSafe() { return Promise.race([idb(), new Promise((r) => setTimeout(() => r(null), 4000))]); }
+function restoreSafe() { return Promise.race([restore(), new Promise((r) => setTimeout(() => r(0), 8000))]); }
 async function main() {
   const bar = $('barra'), txt = $('carga-txt');
+  $('b-insta').onclick = () => window.open('https://www.instagram.com/asteroidae9999', '_blank', 'noopener');
   try {
-    const man = await (await fetch('sonidos/manifiesto.json?v=' + VERSION)).json();
-    const total = man.paquetes.reduce((a, p) => a + p.bytes, 0) + 1300000; let got = 0;
-    const prog = (n) => { got += n; bar.style.width = Math.min(100, got * 100 / total).toFixed(1) + '%'; txt.textContent = 'cargando sonidos ' + (got / 1048576).toFixed(1) + ' / ' + (total / 1048576).toFixed(0) + ' MB'; };
-    const wasmP = fetchBytes('d4a.wasm?v=' + VERSION, prog);
-    const packs = await Promise.all(man.paquetes.map((p) => fetchBytes('sonidos/' + p.nombre, prog)));
+    if (location.protocol === 'file:') throw new Error('file');
+    man = await (await fetch('sonidos/manifiesto.json?v=' + VERSION, { cache: 'no-cache' })).json();
+    const first = man.paquetes.map((p, k) => [p, k]).filter(([p]) => !p.fondo);
+    const total = first.reduce((a, [p]) => a + p.bytes, 0) + 1300000; let got = 0;
+    const prog = (n) => { got += n; bar.style.width = Math.min(100, Math.max(0, got * 100 / total)).toFixed(1) + '%'; txt.textContent = 'cargando ' + (got / 1048576).toFixed(1) + ' / ' + (total / 1048576).toFixed(1) + ' MB'; };
     for (const d of man.carpetas) mkdirsQuiet(ROOT + '/' + d);
-    for (const [path, k, off, n] of man.archivos) { const p = ROOT + '/' + path; mkdirsQuiet(parent(p)); files.set(p, { d: packs[k].subarray(off, off + n), n }); }
+    for (const [path, , , n] of man.archivos) { const p = ROOT + '/' + path; mkdirsQuiet(parent(p)); files.set(p, { d: null, n }); }
+    const [bin, ...packs] = await Promise.all([fetchBytes('d4a.wasm', prog), ...first.map(([p]) => fetchBytes('sonidos/' + p.nombre, prog, p.bytes))]);
+    first.forEach(([, k], i) => packInto(k, packs[i]));
     txt.textContent = 'abriendo tu sesión guardada...';
-    db = await idb();
-    await restore();
+    db = await idbSafe();
+    await restoreSafe();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-    const bin = await wasmP;
     const { instance } = await WebAssembly.instantiate(bin, { env });
     W = instance.exports; mem = W.memory;
+    background();
+    bar.style.width = '100%'; txt.textContent = 'listo';
+    $('botones').hidden = false; $('b-iniciar').focus();
+    await new Promise((r) => { $('b-iniciar').onclick = r; });
+    audioCreate();
     await audioInit();
     $('carga').hidden = true;
     fit();
@@ -344,7 +406,7 @@ async function main() {
     setInterval(() => { if (running) { pollPad(); step(); } }, 8);
   } catch (e) {
     console.error(e);
-    fatal(location.protocol === 'file:' ? 'Abre esta página desde GitHub Pages (o un servidor web): el navegador no deja cargar los sonidos desde un archivo local.' : 'No se pudo cargar: ' + e.message);
+    fatal(e.message === 'file' ? 'Abre esta página desde GitHub Pages (o un servidor web): el navegador no deja cargar los sonidos desde un archivo local.' : 'No se pudo cargar: ' + e.message);
   }
 }
 window.d4a = { estado: () => ({ enviado: sent, cola: audioQueued(), audio: ac && ac.state, archivos: files.size }), descargar: download };
