@@ -3,7 +3,7 @@
 // toques, control (gamepad) e importacion / descarga de audios.
 'use strict';
 (() => {
-const VERSION = '26.6';                    // cambia en cada version: el navegador no usa archivos viejos
+const VERSION = '26.7';                    // cambia en cada version: el navegador no usa archivos viejos
 const ROOT = '/mnt/sdcard';
 const KEEP = ROOT + '/';                 // lo que se guarda en el navegador (menos .tmp)
 const $ = (id) => document.getElementById(id);
