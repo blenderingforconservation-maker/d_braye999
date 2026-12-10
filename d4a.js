@@ -3,7 +3,7 @@
 // toques, control (gamepad) e importacion / descarga de audios.
 'use strict';
 (() => {
-const VERSION = '26.3';                    // cambia en cada version: el navegador no usa archivos viejos
+const VERSION = '26.5';                    // cambia en cada version: el navegador no usa archivos viejos
 const ROOT = '/mnt/sdcard';
 const KEEP = ROOT + '/';                 // lo que se guarda en el navegador (menos .tmp)
 const $ = (id) => document.getElementById(id);
@@ -140,6 +140,7 @@ const env = {
   js_audio_latency: () => audioQueued() + outLat(),
   js_audio_write(s, frames) {
     const b = new Int16Array(frames * 2); b.set(new Int16Array(mem.buffer, s, frames * 2));
+    if (cap) cap.push(b.slice());
     if (!ac || ac.state !== 'running') return;          // sin permiso de sonido todavia: se descarta
     sent += frames;
     if (node) node.port.postMessage(b, [b.buffer]); else if (spq) { spq.push(b); spQueued += frames; }
@@ -149,24 +150,61 @@ const env = {
 // ------------------------------------------------------------------ pantalla
 const cv = $('pantalla'), g = cv.getContext('2d', { alpha: false });
 let img = null;
+// v26.5: telefono en vertical: la app se gira 90 grados (se usa con el telefono de lado, aunque tenga
+// bloqueada la rotacion). En tablets y computadoras no se gira.
+const coarse = window.matchMedia ? window.matchMedia('(pointer: coarse)') : { matches: false };
+let rotated = false;
+function layout() {
+  const app = $('app'), vw = window.innerWidth, vh = window.innerHeight;
+  const rot = coarse.matches && vh > vw && vw < 700;
+  rotated = rot;
+  app.classList.toggle('girado', rot);
+  if (rot) { app.style.width = vh + 'px'; app.style.height = vw + 'px'; app.style.transform = 'translateX(' + vw + 'px) rotate(90deg)'; }
+  else { app.style.width = ''; app.style.height = ''; app.style.transform = ''; }
+}
 function fit() {
+  layout();
   const area = $('area'), aw = area.clientWidth, ah = area.clientHeight;
   if (W) W.web_size(aw, ah);
   const s = Math.min(aw / cv.width, ah / cv.height);
   cv.style.width = Math.floor(cv.width * s) + 'px'; cv.style.height = Math.floor(cv.height * s) + 'px';
 }
 window.addEventListener('resize', fit);
+window.addEventListener('orientationchange', () => setTimeout(fit, 200));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
 
 // ------------------------------------------------------------------ sonido
 const TARGET = 4096;                     // ~85 ms en cola: sin cortes aunque el navegador se atrase un poco
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 let ac = null, node = null, sent = 0, wq = 0, wgot = 0, spq = null, spQueued = 0;
 function audioQueued() { if (!ac || ac.state !== 'running') return 0; if (node) return wq + (sent - wgot); return spQueued; }
 function outLat() { return ac ? Math.round(((ac.outputLatency || 0) + (ac.baseLatency || 0)) * 48000) : 0; }
-function audioCreate() {             // dentro del toque de INICIAR: el navegador deja sonar
-  try {
-    ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000, latencyHint: 'interactive' });
-  } catch (e) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e2) { ac = null; } }
+function audioCreate() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  // v26.5: en iPhone no se fuerza 48 kHz (Safari suena mal si no coincide con el aparato): el worklet
+  // remuestrea. En los demas se pide 48 kHz (lo mismo que usa la app).
+  try { ac = IOS ? new AC({ latencyHint: 'interactive' }) : new AC({ sampleRate: 48000, latencyHint: 'interactive' }); }
+  catch (e) { try { ac = new AC(); } catch (e2) { ac = null; } }
+  // iPhone: que suene aunque el interruptor de silencio este puesto (Safari 17+)
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
   if (ac && ac.resume) ac.resume().catch(() => {});
+}
+// iPhone sin audioSession: un <audio> mudo en bucle hace que el sonido salga como "musica"
+// (si no, el interruptor de silencio apaga la app)
+let silentEl = null;
+function iosSilentSwitchFix() {
+  if (!IOS || navigator.audioSession || silentEl) return;
+  try {
+    const n = 4800, b = new Uint8Array(44 + n * 2), dv = new DataView(b.buffer);
+    [0x46464952, 36 + n * 2, 0x45564157, 0x20746d66, 16].forEach((v, i) => dv.setUint32(i * 4, v, true));
+    dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, 48000, true); dv.setUint32(28, 96000, true);
+    dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); dv.setUint32(36, 0x61746164, true); dv.setUint32(40, n * 2, true);
+    silentEl = document.createElement('audio');
+    silentEl.src = URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+    silentEl.loop = true; silentEl.setAttribute('playsinline', ''); silentEl.volume = 0.01;
+    silentEl.play().catch(() => { silentEl = null; });
+  } catch (e) { silentEl = null; }
 }
 async function audioInit() {
   if (!ac) return;
@@ -191,7 +229,7 @@ async function audioInit() {
   };
   sp.connect(ac.destination);
 }
-function wake() { if (ac && ac.state !== 'running') ac.resume(); }
+function wake() { if (ac && ac.state !== 'running') ac.resume().catch(() => {}); }
 
 // ------------------------------------------------------------------ teclado (codigos de Linux, iguales a Windows y Android)
 const KEYS = { Escape: 1, Digit1: 2, Digit2: 3, Digit3: 4, Digit4: 5, Digit5: 6, Digit6: 7, Digit7: 8, Digit8: 9, Digit9: 10, Digit0: 11,
@@ -220,13 +258,21 @@ window.addEventListener('blur', () => { if (running) W.web_blur(); });
 // ------------------------------------------------------------------ raton y toques
 const ids = new Map();
 function tid(e) { if (!ids.has(e.pointerId)) { let i = 1; const used = new Set(ids.values()); while (used.has(i)) i++; ids.set(e.pointerId, i); } return ids.get(e.pointerId); }
-function pos(e) { const r = cv.getBoundingClientRect(); return [Math.round((e.clientX - r.left) * cv.width / r.width), Math.round((e.clientY - r.top) * cv.height / r.height)]; }
+function pos(e) {
+  const r = cv.getBoundingClientRect();
+  if (rotated) return [Math.round((e.clientY - r.top) * cv.width / r.height), Math.round((r.right - e.clientX) * cv.height / r.width)];
+  return [Math.round((e.clientX - r.left) * cv.width / r.width), Math.round((e.clientY - r.top) * cv.height / r.height)];
+}
 cv.addEventListener('pointerdown', (e) => { if (!running) return; e.preventDefault(); wake(); cv.setPointerCapture(e.pointerId); const [x, y] = pos(e); W.web_touch(0, tid(e), x, y); step(); });
 cv.addEventListener('pointermove', (e) => { if (!running || !ids.has(e.pointerId)) return; const [x, y] = pos(e); W.web_touch(1, tid(e), x, y); });
 const up = (e) => { if (!running || !ids.has(e.pointerId)) return; const [x, y] = pos(e); W.web_touch(2, tid(e), x, y); ids.delete(e.pointerId); step(); };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('wheel', (e) => { if (!running) return; e.preventDefault(); if (e.deltaY) W.web_touch(3, 0, 0, e.deltaY > 0 ? 1 : -1); }, { passive: false });
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
+// iPhone: sin zoom con doble toque ni con dos dedos, y sin lupa al mantener presionado
+['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault(), { passive: false }));
+document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1 || e.target === cv) e.preventDefault(); }, { passive: false });
 
 // ------------------------------------------------------------------ control (gamepad estandar)
 const PADBIT = [1 << 13, 1 << 14, 1 << 12, 1 << 15, 1 << 10, 1 << 11, 1 << 8, 1 << 9, 1 << 0, 1 << 3, 1 << 1, 1 << 2, 1 << 4, 1 << 6, 1 << 7, 1 << 5, 1 << 16];
@@ -296,25 +342,66 @@ function showFiles() {
 }
 $('b-archivos').onclick = showFiles;
 $('cerrar-archivos').onclick = () => { $('archivos').hidden = true; };
-$('b-pantalla').onclick = () => { const d = document.documentElement; if (!document.fullscreenElement) (d.requestFullscreen || d.webkitRequestFullscreen).call(d); else document.exitFullscreen(); };
+{
+  const d = document.documentElement, req = d.requestFullscreen || d.webkitRequestFullscreen;
+  if (!req) $('b-pantalla').hidden = true;                // iPhone: no hay pantalla completa (usa "Agregar a inicio")
+  $('b-pantalla').onclick = () => {
+    const fe = document.fullscreenElement || document.webkitFullscreenElement;
+    if (!fe) {
+      const p = req.call(d);
+      if (p && p.then) p.then(() => { try { if (coarse.matches && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} setTimeout(fit, 300); }).catch(() => {});
+    } else (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  };
+}
 
 // ------------------------------------------------------------------ ciclo
 let running = false, quitted = false;
+function want() {
+  if (W.web_want() !== 2) return;
+  // el selector de archivos solo se abre dentro de un toque real (iPhone y Android lo exigen)
+  const ua = navigator.userActivation;
+  if (!ua || ua.isActive) picker.click(); else aviso('Toca IMPORTAR (abajo) para elegir tus MP3 o WAV.');
+}
+let backShown = -1;
 function step() {
   if (!running) return;
   try {
-    const w = W.web_want();
-    if (w === 2) picker.click();
+    want();
     W.web_frame();
+    want();                                   // si el toque de ahora pidio el selector, se abre ya
+    const cb = W.web_can_back();
+    if (cb !== backShown) { backShown = cb; $('b-atras').disabled = !cb; }
+    backTrap(cb);
   } catch (e) { if (!quitted) { console.error(e); fatal('Error interno: ' + e.message); } running = false; }
 }
+// v26.5: ATRAS. El boton de abajo y el gesto/boton "atras" del telefono cierran lo que este abierto.
+// Mientras hay algo abierto se deja una entrada en el historial del navegador para que el gesto
+// atras no saque de la pagina.
+let trapped = false, skipPop = 0;
+function backTrap(cb) {
+  if (!history.pushState) return;
+  if (cb && !trapped) { trapped = true; try { history.pushState({ d4a: 1 }, ''); } catch (e) {} }
+  else if (!cb && trapped) { trapped = false; skipPop++; try { history.back(); } catch (e) { skipPop--; } }
+}
+window.addEventListener('popstate', () => {
+  if (skipPop > 0) { skipPop--; return; }
+  if (!running || !trapped) return;
+  trapped = false; W.web_back(); step();
+});
+$('b-atras').onclick = () => { if (!running) return; wake(); W.web_back(); step(); };
 function quit() {
   quitted = true; running = false;
   if (ac) ac.suspend();
   $('fin').hidden = false;
 }
 function fatal(msg) { $('carga-txt').textContent = msg; $('carga').hidden = false; $('reintentar').hidden = false; }
-document.addEventListener('visibilitychange', () => { if (document.hidden && W && running) { W.web_hide(); step(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && W && running) { W.web_hide(); step(); }
+  if (!document.hidden) { wake(); keepAwake(); }
+});
+// pantalla encendida mientras la app esta abierta (si el navegador lo permite)
+let wakeLock = null;
+function keepAwake() { try { if (navigator.wakeLock && !wakeLock && !document.hidden) navigator.wakeLock.request('screen').then((l) => { wakeLock = l; l.addEventListener('release', () => { wakeLock = null; }); }).catch(() => {}); } catch (e) {} }
 window.addEventListener('pagehide', () => { if (W && running) { W.web_hide(); step(); } });
 
 // ------------------------------------------------------------------ arranque
@@ -398,8 +485,9 @@ async function main() {
     // el sonido: el navegador lo deja sonar despues del primer toque o tecla (la intro empieza muda si no)
     audioCreate();
     await Promise.race([audioInit(), new Promise((r) => setTimeout(r, 3000))]);
-    const unlock = () => { if (ac && ac.state !== 'running') ac.resume().catch(() => {}); };
-    ['pointerdown', 'keydown', 'touchend'].forEach((ev) => window.addEventListener(ev, unlock, { capture: true }));
+    // el navegador deja sonar despues de un toque real: en el telefono cuenta al levantar el dedo
+    const unlock = () => { if (ac && ac.state !== 'running') ac.resume().catch(() => {}); iosSilentSwitchFix(); keepAwake(); };
+    ['pointerdown', 'pointerup', 'touchend', 'mousedown', 'keydown', 'click'].forEach((ev) => window.addEventListener(ev, unlock, { capture: true }));
     $('carga').hidden = true;
     fit();
     running = true;
@@ -410,6 +498,9 @@ async function main() {
     fatal(e.message === 'file' ? 'Abre esta página desde GitHub Pages (o un servidor web): el navegador no deja cargar los sonidos desde un archivo local.' : 'No se pudo cargar: ' + e.message);
   }
 }
-window.d4a = { estado: () => ({ enviado: sent, cola: audioQueued(), audio: ac && ac.state, archivos: files.size }), descargar: download };
+// para las pruebas: lo que la app manda a la salida de sonido se puede capturar y medir
+let cap = null;
+const capturar = (on) => { if (on) { cap = []; return true; } const c = cap; cap = null; if (!c) return null; let n = 0; for (const b of c) n += b.length; const o = new Int16Array(n); let k = 0; for (const b of c) { o.set(b, k); k += b.length; } return o; };
+window.d4a = { estado: () => ({ enviado: sent, cola: audioQueued(), audio: ac && ac.state, rate: ac && ac.sampleRate, worklet: !!node, girado: rotated, atras: backShown, archivos: files.size }), descargar: download, capturar };
 main();
 })();

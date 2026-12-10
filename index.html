@@ -2,18 +2,40 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="D-BRAYE999">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="icono.png">
+<link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#000000">
 <title>D-BRAYE999</title>
 <link rel="icon" href="icono.png">
 <style>
   :root { --rojo: #c8101e; --plata: #c9ced6; --gris: #1d1e23; --borde: #3a3c44; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #000; color: var(--plata); font: 13px/1.4 ui-monospace, Consolas, "Courier New", monospace; overflow: hidden; }
-  body { display: flex; flex-direction: column; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--plata); font: 13px/1.4 ui-monospace, Consolas, "Courier New", monospace; overflow: hidden;
+    overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
+  body { position: fixed; inset: 0; }
+  /* v26.5: todo va dentro de #app; en un telefono vertical se gira para que se vea en horizontal */
+  #app { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #app.girado { transform-origin: 0 0; padding: env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) env(safe-area-inset-top); }
   #area { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
   #pantalla { display: block; touch-action: none; background: #000; outline: none; }
-  #barra-abajo { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-top: 1px solid #2a0408; background: #050505; }
+  #barra-abajo { height: 30px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-top: 1px solid #2a0408; background: #050505; }
+  #b-atras { color: #fff; border-color: var(--rojo); font-weight: bold; display: flex; align-items: center; gap: 6px; }
+  #b-atras svg { width: 14px; height: 14px; }
+  #b-atras:disabled { color: #4a4d55; border-color: #26272c; cursor: default; }
+  button { touch-action: manipulation; }
+  @media (pointer: coarse) {
+    #barra-abajo { height: 40px; gap: 8px; }
+    #barra-abajo button { min-height: 32px; padding: 4px 12px; }
+    #b-atras { padding-left: 10px; padding-right: 14px; }
+  }
+  @media (max-width: 760px) { #barra-abajo .marca { display: none; } }
   #barra-abajo .marca { color: var(--rojo); letter-spacing: 2px; font-weight: bold; }
   #estado { margin-right: auto; color: #6a6e76; padding-left: 10px; }
   button { font: inherit; color: var(--plata); background: var(--gris); border: 1px solid var(--borde); padding: 3px 10px; cursor: pointer; letter-spacing: 1px; }
@@ -39,12 +61,15 @@
 </style>
 </head>
 <body>
+<div id="app">
 <div id="area"><canvas id="pantalla" width="640" height="480"></canvas></div>
 <div id="barra-abajo">
+  <button id="b-atras" title="Atrás: cierra la pantalla o el panel abierto (también ESC o el gesto atrás del teléfono)" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 2 L4 8 L10 14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square"/></svg>ATRÁS</button>
   <span class="marca">D-BRAYE999</span><span id="estado"></span>
   <button id="b-importar" title="Agregar MP3 o WAV de tu equipo (o arrástralos a la ventana)">IMPORTAR</button>
   <button id="b-archivos" title="Descargar canciones, grabaciones y proyectos">ARCHIVOS</button>
   <button id="b-pantalla" title="Pantalla completa">⛶</button>
+</div>
 </div>
 <input id="elegir" type="file" multiple accept=".mp3,.wav,audio/mpeg,audio/wav,audio/x-wav" hidden>
 <div id="aviso" hidden></div>
@@ -54,12 +79,12 @@
 </div></div>
 <div id="carga">
   <h1>D-BRAYE999</h1>
-  <div class="sub">sampler &middot; beatmaker &middot; v26.3</div>
+  <div class="sub">sampler &middot; beatmaker &middot; v26.5</div>
   <div class="riel"><div id="barra"></div></div>
   <div id="carga-txt">cargando...</div>
   <button id="reintentar" hidden onclick="location.reload()">REINTENTAR</button>
 </div>
 <div id="fin" hidden><h1>D-BRAYE999</h1><div>Sesión guardada en este navegador.</div><button onclick="location.reload()">ABRIR OTRA VEZ</button></div>
-<script src="d4a.js?v=26.3"></script>
+<script src="d4a.js?v=26.5"></script>
 </body>
 </html>

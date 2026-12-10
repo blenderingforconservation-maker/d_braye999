@@ -1,0 +1,12 @@
+{
+  "name": "D-BRAYE999",
+  "short_name": "D-BRAYE999",
+  "description": "sampler · beatmaker",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [{ "src": "icono.png", "sizes": "256x256", "type": "image/png", "purpose": "any" }]
+}
