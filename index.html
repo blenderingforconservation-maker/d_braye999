@@ -10,7 +10,7 @@
 <meta name="format-detection" content="telephone=no">
 <link rel="apple-touch-icon" href="icono.png">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#1a110a">
 <title>D-BRAYE999</title>
 <link rel="icon" href="icono.png">
 <style>
@@ -59,10 +59,11 @@
   #aviso[hidden], #carga[hidden], #fin[hidden], #archivos[hidden] { display: none; }
   .x { padding: 3px 8px; }
 </style>
+<link rel="stylesheet" href="interfaz.css?v=28">
 </head>
 <body>
 <div id="app">
-<div id="area"><canvas id="pantalla" width="640" height="480"></canvas></div>
+<div id="area"><div id="escena" hidden><div id="ui"></div></div><div id="velo"></div><canvas id="pantalla" width="640" height="480"></canvas></div>
 <div id="barra-abajo">
   <button id="b-atras" title="Atrás: cierra la pantalla o el panel abierto (también ESC o el gesto atrás del teléfono)" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 2 L4 8 L10 14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square"/></svg>ATRÁS</button>
   <span class="marca">D-BRAYE999</span><span id="estado"></span>
@@ -79,12 +80,13 @@
 </div></div>
 <div id="carga">
   <h1>D-BRAYE999</h1>
-  <div class="sub">sampler &middot; beatmaker &middot; v27</div>
+  <div class="sub">sampler &middot; beatmaker &middot; v28</div>
   <div class="riel"><div id="barra"></div></div>
   <div id="carga-txt">cargando...</div>
   <button id="reintentar" hidden onclick="location.reload()">REINTENTAR</button>
 </div>
 <div id="fin" hidden><h1>D-BRAYE999</h1><div>Sesión guardada en este navegador.</div><button onclick="location.reload()">ABRIR OTRA VEZ</button></div>
-<script src="d4a.js?v=27"></script>
+<script src="interfaz.js?v=28"></script>
+<script src="d4a.js?v=28"></script>
 </body>
 </html>

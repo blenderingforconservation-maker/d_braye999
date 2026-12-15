@@ -3,7 +3,7 @@
 // toques, control (gamepad) e importacion / descarga de audios.
 'use strict';
 (() => {
-const VERSION = '27';                    // cambia en cada version: el navegador no usa archivos viejos
+const VERSION = '28';                    // cambia en cada version: el navegador no usa archivos viejos
 const ROOT = '/mnt/sdcard';
 const KEEP = ROOT + '/';                 // lo que se guarda en el navegador (menos .tmp)
 const $ = (id) => document.getElementById(id);
@@ -148,7 +148,7 @@ const env = {
 };
 
 // ------------------------------------------------------------------ pantalla
-const cv = $('pantalla'), g = cv.getContext('2d', { alpha: false });
+const cv = $('pantalla'), g = cv.getContext('2d', { alpha: true });   // v28: transparente donde esta la interfaz HTML
 let img = null;
 // v26.5: telefono en vertical: la app se gira 90 grados (se usa con el telefono de lado, aunque tenga
 // bloqueada la rotacion). En tablets y computadoras no se gira.
@@ -167,7 +167,9 @@ function fit() {
   const area = $('area'), aw = area.clientWidth, ah = area.clientHeight;
   if (W) W.web_size(aw, ah);
   const s = Math.min(aw / cv.width, ah / cv.height);
-  cv.style.width = Math.floor(cv.width * s) + 'px'; cv.style.height = Math.floor(cv.height * s) + 'px';
+  const w = Math.floor(cv.width * s), h = Math.floor(cv.height * s), l = Math.floor((aw - w) / 2), t = Math.floor((ah - h) / 2);
+  cv.style.width = w + 'px'; cv.style.height = h + 'px'; cv.style.left = l + 'px'; cv.style.top = t + 'px';
+  if (window.D4AUI) D4AUI.place({ left: l, top: t, width: w, height: h }, cv.width);   // v28: la interfaz HTML va en el mismo lugar
 }
 window.addEventListener('resize', fit);
 window.addEventListener('orientationchange', () => setTimeout(fit, 200));
@@ -492,6 +494,7 @@ async function main() {
     fit();
     running = true;
     W.web_start();
+    if (window.D4AUI) { D4AUI.init(W, { step, wake, rotated: () => rotated }); fit(); }
     setInterval(() => { if (running) { pollPad(); step(); } }, 8);
   } catch (e) {
     console.error(e);
