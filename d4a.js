@@ -3,7 +3,7 @@
 // toques, control (gamepad) e importacion / descarga de audios.
 'use strict';
 (() => {
-const VERSION = '28';                    // cambia en cada version: el navegador no usa archivos viejos
+const VERSION = '28.1';                    // cambia en cada version: el navegador no usa archivos viejos
 const ROOT = '/mnt/sdcard';
 const KEEP = ROOT + '/';                 // lo que se guarda en el navegador (menos .tmp)
 const $ = (id) => document.getElementById(id);
@@ -68,7 +68,7 @@ const env = {
     }
     if (flags & SO_DIRECTORY) return -1;
     let f = files.get(p);
-    if (f && !f.d && !(flags & SO_CREAT_TRUNC)) { pendingHit(); return -1; }   // instrumento que aun se descarga
+    if (f && !f.d && !(flags & SO_CREAT_TRUNC)) { pendingHit(p); return -1; }   // instrumento que aun se descarga
     if (flags & SO_CREAT_TRUNC) {
       if (!dirs.has(parent(p))) mkdirs(parent(p));
       f = { d: new Uint8Array(4096), n: 0 }; files.set(p, f);
@@ -135,6 +135,7 @@ const env = {
     if (!img) img = new ImageData(w, h);
     img.data.set(new Uint8Array(mem.buffer, px, w * h * 4));
     g.putImageData(img, 0, 0);
+    if (window.D4AUI && D4AUI.capas) D4AUI.capas();      // v28.1: textos y ventanas de menus/editores
   },
   js_audio_room: () => (audioQueued() < TARGET ? 512 : 0),
   js_audio_latency: () => audioQueued() + outLat(),
@@ -208,6 +209,8 @@ function iosSilentSwitchFix() {
     silentEl.play().catch(() => { silentEl = null; });
   } catch (e) { silentEl = null; }
 }
+// v28.1: analizador de espectro para el MONITOR (solo lee la salida, no la cambia)
+function mkAnalyser(src) { try { const an = ac.createAnalyser(); an.fftSize = 4096; an.smoothingTimeConstant = 0.72; an.minDecibels = -90; an.maxDecibels = -10; src.connect(an); window.d4aAnalyser = an; } catch (e) { window.d4aAnalyser = null; } }
 async function audioInit() {
   if (!ac) return;
   if (ac.audioWorklet && window.isSecureContext) {
@@ -216,6 +219,7 @@ async function audioInit() {
       node = new AudioWorkletNode(ac, 'd4a-out', { numberOfInputs: 0, outputChannelCount: [2] });
       node.port.onmessage = (e) => { wq = e.data[0]; wgot = e.data[1]; step(); };
       node.connect(ac.destination);
+      mkAnalyser(node);
       return;
     } catch (e) { console.warn('AudioWorklet no disponible', e); node = null; }
   }
@@ -230,6 +234,7 @@ async function audioInit() {
     step();
   };
   sp.connect(ac.destination);
+  mkAnalyser(sp);
 }
 function wake() { if (ac && ac.state !== 'running') ac.resume().catch(() => {}); }
 
@@ -441,9 +446,17 @@ async function fetchBytes(url, onp, size) {
 }
 let man = null, bgDone = 0, bgTotal = 0, bgReady = true;
 function packInto(k, d) { for (const [path, pk, off, n] of man.archivos) if (pk === k) { const p = ROOT + '/' + path; const f = files.get(p); if (f && !f.d && !f.own) { f.d = d.subarray(off, off + n); f.n = n; } } }
-function pendingHit() {
+// v28.1: si piden un instrumento que aun no llega, su paquete pasa al frente de la cola, y al
+// terminar cada paquete el motor vuelve a cargar las notas que faltaban en los pads
+let bgQueue = [], instrWanted = false;
+function pendingHit(p) {
+  instrWanted = true;
+  if (p && man) {
+    const hit = man.archivos.find((a) => ROOT + '/' + a[0] === p);
+    if (hit) { const i = bgQueue.findIndex(([, k]) => k === hit[1]); if (i > 0) bgQueue.unshift(bgQueue.splice(i, 1)[0]); }
+  }
   const pct = bgTotal ? Math.floor(bgDone * 100 / bgTotal) : 0;
-  aviso('Instrumentos descargándose (' + pct + '%). Prueba en unos segundos.');
+  aviso('Instrumento descargándose (' + pct + '%): las notas aparecen en los pads en cuanto llegue.');
 }
 function aviso(msg) {
   const t = $('aviso'); t.innerHTML = '';
@@ -452,17 +465,20 @@ function aviso(msg) {
   t.append(s, x); t.hidden = false; clearTimeout(aviso.t); aviso.t = setTimeout(() => (t.hidden = true), 5000);
 }
 async function background() {
-  const bg = man.paquetes.map((p, k) => [p, k]).filter(([p]) => p.fondo);
-  bgTotal = bg.reduce((a, [p]) => a + p.bytes, 0); bgReady = !bg.length;
+  bgQueue = man.paquetes.map((p, k) => [p, k]).filter(([p]) => p.fondo);
+  bgTotal = bgQueue.reduce((a, [p]) => a + p.bytes, 0); bgReady = !bgQueue.length;
   const st = $('estado');
-  for (const [p, k] of bg) {
+  while (bgQueue.length) {
+    const [p, k] = bgQueue.shift();
     try {
       const d = await fetchBytes('sonidos/' + p.nombre, (n) => { bgDone += n; st.textContent = 'instrumentos ' + Math.floor(bgDone * 100 / bgTotal) + '%'; }, p.bytes);
       packInto(k, d);
+      if (W && running && W.web_instr_retry) { W.web_instr_retry(); step(); }
     } catch (e) { st.textContent = 'instrumentos: error (recarga la página)'; console.error(e); return; }
   }
   bgReady = true; st.textContent = '';
 }
+window.d4aBgReady = () => bgReady;
 function idbSafe() { return Promise.race([idb(), new Promise((r) => setTimeout(() => r(null), 4000))]); }
 function restoreSafe() { return Promise.race([restore(), new Promise((r) => setTimeout(() => r(0), 8000))]); }
 async function main() {

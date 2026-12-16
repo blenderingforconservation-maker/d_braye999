@@ -53,8 +53,9 @@ const H = {   // herramientas de abajo (trazo)
   undo: '<svg viewBox="0 0 16 16"><path d="M5 3 2 6l3 3"/><path d="M2.5 6H10a4 4 0 0 1 0 8H6"/></svg>',
 };
 // glifo segun el tipo de sonido (por el nombre)
-function glyph(name) {
+function glyph(name, inst) {
   const n = (name || '').toUpperCase();
+  if (inst && name && !/VAC/.test(n)) return '<svg class="ico" viewBox="0 0 18 18"><path d="M2 3h14v12H2zM6 3v12M10 3v12M14 3v12"/><path d="M4.6 3v6.5M8.6 3v6.5M12.2 3v6.5" stroke-width="2.6"/></svg>';
   const c = (s) => '<svg class="ico" viewBox="0 0 18 18">' + s + '</svg>';
   if (/BOMB|KICK|BD\b|BOOM/.test(n)) return c('<circle cx="9" cy="9" r="7"/><circle cx="9" cy="9" r="2" fill="#eef2f6"/>');
   if (/CAJA|SNARE|SD\b/.test(n)) return c('<circle cx="9" cy="9" r="7"/><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/>');
@@ -107,7 +108,7 @@ function build() {
     <button class="esfera" id="b-menu" title="MENÚ">${I.menu}</button>
   </div>
   <div class="vidrio" id="monitor">
-    <div class="cab"><h2>MONITOR</h2><span class="info" id="mon-info"></span>
+    <div class="cab"><h2>MONITOR</h2><span class="tabs" id="mon-modo"><button data-m="0" title="Lo que suena en la salida master, en vivo">VIVO</button><button data-m="1" title="La onda del pad elegido: toca la onda para oírla desde ahí">PAD</button></span><span class="info" id="mon-info"></span>
       <span class="der"><button class="redondo" id="z-menos" title="Alejar">−</button><span class="zoomx" id="z-x">x1</span><button class="redondo" id="z-mas" title="Acercar">+</button></span></div>
     <div id="onda"><canvas></canvas></div>
     <div id="vista"><canvas></canvas><div class="ventana"></div></div>
@@ -186,13 +187,27 @@ function build() {
   hold($('m-roll'), () => keyDown(K.H), () => keyUp(K.H));
   click($('m-div'), () => act(10, ((S ? S[24] : 0) + 1) % 5));
   click($('m-edit'), () => tap(K.Y));
-  click($('z-mas'), () => setZoom(zoom * 2)); click($('z-menos'), () => setZoom(zoom / 2));
+  click($('z-mas'), () => { setMonMode(1); setZoom(zoom * 2); }); click($('z-menos'), () => { setMonMode(1); setZoom(zoom / 2); });
   const vista = $('vista');
   const vmove = (ev) => { const r = vista.getBoundingClientRect(); const rot = api.rotated(); const f = rot ? (ev.clientY - r.top) / r.height : (ev.clientX - r.left) / r.width; vs = Math.max(0, Math.min(1 - 1 / zoom, f - 0.5 / zoom)); follow = false; };
-  vista.addEventListener('pointerdown', (ev) => { ev.preventDefault(); vista.setPointerCapture(ev.pointerId); vista._d = 1; vmove(ev); });
+  vista.addEventListener('pointerdown', (ev) => { if (monMode === 0) return; ev.preventDefault(); vista.setPointerCapture(ev.pointerId); vista._d = 1; vmove(ev); });
   vista.addEventListener('pointermove', (ev) => { if (vista._d) vmove(ev); });
   vista.addEventListener('pointerup', () => { vista._d = 0; });
-  $('onda').addEventListener('dblclick', () => tap(K.Y));
+  $('onda').addEventListener('dblclick', () => { if (monMode === 1) tap(K.Y); });
+  document.querySelectorAll('#mon-modo button').forEach((b) => click(b, () => setMonMode(+b.dataset.m)));
+  setMonMode(+(localStorage.getItem('d4a-mon') || 0));
+  // PAD: tocar / arrastrar sobre la onda = oir el pad desde ese punto
+  const onda = $('onda'); let scrubT = 0;
+  const scrub = (ev, force) => {
+    if (monMode !== 1 || !S || !S[126]) return;
+    const r = onda.getBoundingClientRect(), rot = api.rotated();
+    const f = Math.max(0, Math.min(0.999, rot ? (ev.clientY - r.top) / r.height : (ev.clientX - r.left) / r.width));
+    const now = performance.now(); if (!force && now - scrubT < 70) return; scrubT = now;
+    act(16, S[2], Math.floor((vs + f / zoom) * 1000)); api.wake();
+  };
+  onda.addEventListener('pointerdown', (ev) => { if (monMode !== 1) return; ev.preventDefault(); onda.setPointerCapture(ev.pointerId); onda._d = 1; follow = false; scrub(ev, 1); });
+  onda.addEventListener('pointermove', (ev) => { if (onda._d) scrub(ev, 0); });
+  onda.addEventListener('pointerup', () => { onda._d = 0; follow = true; });
   // bancos (doble toque = lista para cambiar kit / instrumento)
   document.querySelectorAll('.banco').forEach((b) => {
     let last = 0;
@@ -358,6 +373,64 @@ function drawCanales() {
   }
 }
 
+
+// ---------------------------------------------------------------- v28.1: menus y editores del motor
+// El motor dice donde va cada ventana y cada texto; aqui se dibujan con el vidrio y la letra de la
+// interfaz. Las zonas de toque siguen siendo las del motor (el canvas transparente queda encima).
+let capHash = -1, capRect = null, capCvw = 640, capFont = false;
+function capasPlace(rect, cvw) {
+  capRect = rect; capCvw = cvw;
+  for (const id of ['hojas', 'letras']) { const e = $(id); if (!e) continue; e.style.left = rect.left + 'px'; e.style.top = rect.top + 'px'; e.style.width = rect.width + 'px'; e.style.height = rect.height + 'px'; }
+  const h = $('hojas'); if (h) h.style.setProperty('--k', rect.width / cvw);
+  capHash = -1;
+}
+function capasBuild() {
+  const area = $('area'), cv = $('pantalla');
+  const h = document.createElement('div'); h.id = 'hojas'; area.insertBefore(h, cv);
+  const l = document.createElement('canvas'); l.id = 'letras'; area.appendChild(l);
+  if (document.fonts && document.fonts.load) document.fonts.load('500 13px "JetBrains Mono"').then(() => { capFont = true; capHash = -1; }).catch(() => {});
+}
+function capas() {
+  if (!W || !W.web_cap || !capRect) return;
+  const hash = W.web_cap_hash() >>> 0, cv = $('pantalla'), cvw = cv.width;
+  const l = $('letras'), dpr = window.devicePixelRatio || 1;
+  const pw = Math.round(capRect.width * dpr), ph = Math.round(capRect.height * dpr);
+  if (hash === capHash && l.width === pw && l.height === ph && cvw === capCvw) return;
+  capHash = hash; if (cvw !== capCvw) capasPlace(capRect, cvw);
+  const txt = dec.decode(new Uint8Array(W.memory.buffer, W.web_cap(), W.web_cap_len()));
+  const lines = txt ? txt.split('\n') : [];
+  // ventanas
+  const hojas = $('hojas'); let k = 0;
+  for (const ln of lines) {
+    if (ln[0] !== 'P') continue;
+    const f = ln.split('\t'), x = +f[1], y = +f[2], w = +f[3], hh = +f[4];
+    let d = hojas.children[k];
+    if (!d) { d = document.createElement('div'); d.className = 'hoja'; d.innerHTML = '<div class="hcab"><h2></h2><i class="hx"></i></div>'; hojas.appendChild(d); }
+    d.hidden = false;
+    d.style.left = (x / cvw * 100) + '%'; d.style.top = (y / 480 * 100) + '%'; d.style.width = (w / cvw * 100) + '%'; d.style.height = (hh / 480 * 100) + '%';
+    const t = f.slice(5).join(' ').trim().toUpperCase(); const h2 = d.firstChild.firstChild; if (h2.textContent !== t) h2.textContent = t;
+    k++;
+  }
+  for (let i = k; i < hojas.children.length; i++) hojas.children[i].hidden = true;
+  // textos
+  if (l.width !== pw || l.height !== ph) { l.width = pw; l.height = ph; }
+  const g = l.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, pw, ph);
+  const sk = capRect.width / cvw * dpr; g.setTransform(sk, 0, 0, sk, 0, 0); g.textBaseline = 'alphabetic';
+  let lastF = '';
+  for (const ln of lines) {
+    if (ln[0] !== 'T') continue;
+    const a = ln.indexOf('\t'), f = ln.split('\t', 6); const x = +f[1], y = +f[2], w = +f[3], sc = +f[4], c = +f[5];
+    let pos = a; for (let i = 0; i < 5; i++) pos = ln.indexOf('\t', pos + 1);
+    const s = ln.slice(pos + 1); if (!s.trim()) continue;
+    const fnt = (sc > 1 ? '600 ' : '500 ') + (13.2 * sc).toFixed(1) + 'px "JetBrains Mono", ' + 'ui-monospace, Consolas, monospace';
+    if (fnt !== lastF) { g.font = fnt; lastF = fnt; }
+    g.fillStyle = '#' + (c & 0xffffff).toString(16).padStart(6, '0');
+    const mw = g.measureText(s).width;
+    if (mw > w + 0.5) { g.save(); g.translate(x, 0); g.scale(w / mw, 1); g.fillText(s, 0, y + 12 * sc); g.restore(); }
+    else g.fillText(s, x + (w - mw) / 2 * 0, y + 12 * sc);
+  }
+}
+
 // ---------------------------------------------------------------- MONITOR (onda del pad elegido)
 let zoom = 1, vs = 0, follow = true, meter = null;
 function setZoom(z) { const c = vs + 0.5 / zoom; zoom = Math.max(1, Math.min(32, z)); vs = Math.max(0, Math.min(1 - 1 / zoom, c - 0.5 / zoom)); follow = true; }
@@ -377,7 +450,69 @@ function drawWave(g, w, h, data, n, alpha) {
   }
   g.globalAlpha = 1;
 }
-let monSig = '', vistaSig = '';
+let monSig = '', vistaSig = '', monMode = 0, specPk = null, specBuf = null;
+function setMonMode(m) {
+  monMode = m ? 1 : 0; try { localStorage.setItem('d4a-mon', monMode); } catch (e) {}
+  document.querySelectorAll('#mon-modo button').forEach((b) => b.classList.toggle('on', +b.dataset.m === monMode));
+  $('monitor').classList.toggle('vivo', monMode === 0); monSig = ''; vistaSig = '';
+}
+// VIVO: onda de la salida master barriendo 2 compases (o el loop de los canales) + espectro
+function drawLive(cv, w, h, dpr, g, recording) {
+  const n = 512, buf = new Uint8Array(W.memory.buffer, W.web_live(), n * 3), col = W.web_live_col();
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  // rejilla de tiempos
+  const bpm = S[3] || 95, loop = S[26] && S[141] ? S[141] : 0;
+  const beats = loop ? Math.max(1, Math.round(loop / (60000 / bpm))) : 8;
+  const every = beats > 32 ? 8 : beats > 16 ? 4 : 1;
+  g.font = '9px ui-monospace,monospace'; g.textBaseline = 'top';
+  for (let b = 0; b < beats; b++) {
+    const x = b / beats * w;
+    g.fillStyle = b % 4 === 0 ? 'rgba(255,255,255,.22)' : 'rgba(255,255,255,.07)'; g.fillRect(x, 12, 1, h - 12);
+    if (b % every === 0) { g.fillStyle = b % 4 === 0 ? 'rgba(220,230,240,.75)' : 'rgba(220,230,240,.4)'; g.fillText(b % 4 === 0 ? String(b / 4 + 1) : (Math.floor(b / 4) + 1) + '.' + (b % 4 + 1), x + 2, 1); }
+  }
+  // pasos del patron debajo (los golpes del pad elegido)
+  const mid = 6 + (h - 6) / 2, amp = (h - 6) / 2 - 3;
+  g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(0, mid, w, 1);
+  const cw = w / n;
+  for (let x = 0; x < n; x++) {
+    const v = buf[x] / 255; if (v < 0.004) continue;
+    const a = Math.pow(v, 0.8) * amp;
+    // lo que esta delante del cabezal es la vuelta anterior: mas tenue
+    const d = col >= 0 ? (col - x + n) % n : 0, age = d / n;
+    g.globalAlpha = 1 - age * 0.62;
+    g.fillStyle = buf[2 * n + x] ? (age < 0.04 ? '#ff8090' : '#ff3148') : waveColor(buf[n + x]);
+    g.fillRect(x * cw, mid - a, Math.max(1, cw - 0.25), a * 2);
+  }
+  g.globalAlpha = 1;
+  if (col >= 0) {   // cabezal
+    const x = col / n * w, c = recording ? '#ff3148' : '#2f8cff';
+    const gr = g.createLinearGradient(x - 26, 0, x, 0); gr.addColorStop(0, 'rgba(47,140,255,0)'); gr.addColorStop(1, recording ? 'rgba(255,49,72,.22)' : 'rgba(47,140,255,.22)');
+    g.fillStyle = gr; g.fillRect(x - 26, 12, 26, h - 12);
+    g.fillStyle = c; g.shadowColor = c; g.shadowBlur = 8; g.fillRect(x, 0, 2, h); g.shadowBlur = 0;
+  }
+  // espectro (vista de abajo)
+  const vc = $('vista').firstChild, [vw, vh, vd] = fitCanvas(vc), vg = vc.getContext('2d');
+  vg.setTransform(vd, 0, 0, vd, 0, 0); vg.clearRect(0, 0, vw, vh);
+  const an = window.d4aAnalyser, NB = Math.max(24, Math.min(96, Math.round(vw / 5)));
+  if (!specPk || specPk.length !== NB) specPk = new Float32Array(NB);
+  if (an) {
+    if (!specBuf || specBuf.length !== an.frequencyBinCount) specBuf = new Uint8Array(an.frequencyBinCount);
+    an.getByteFrequencyData(specBuf);
+    const sr = an.context.sampleRate, nb = specBuf.length, f0 = 30, f1 = Math.min(18000, sr / 2);
+    for (let i = 0; i < NB; i++) {
+      const fa = f0 * Math.pow(f1 / f0, i / NB), fb = f0 * Math.pow(f1 / f0, (i + 1) / NB);
+      let a = Math.floor(fa / (sr / 2) * nb), b = Math.max(a + 1, Math.ceil(fb / (sr / 2) * nb)), m = 0;
+      for (let k = a; k < b && k < nb; k++) if (specBuf[k] > m) m = specBuf[k];
+      const v = m / 255, x = i / NB * vw, bw = Math.max(1, vw / NB - 1.2);
+      vg.fillStyle = waveColor(i / NB * 200); vg.globalAlpha = 0.35 + 0.65 * v;
+      vg.fillRect(x, vh - v * (vh - 2), bw, v * (vh - 2));
+      specPk[i] = Math.max(v, specPk[i] - 0.012);
+      vg.globalAlpha = 0.9; vg.fillStyle = '#eef2f6'; vg.fillRect(x, vh - specPk[i] * (vh - 2) - 1, bw, 1);
+    }
+    vg.globalAlpha = 1;
+  }
+  vistaSig = '';
+}
 function drawMonitor() {
   const cv = $('onda').firstChild, [w, h, dpr] = fitCanvas(cv);
   const pad = S[2], len = S[126], ptr = S[143], mode = S[140];
@@ -391,8 +526,10 @@ function drawMonitor() {
   else if (S[14]) info = 'GRABANDO LA MEZCLA';
   else if (S[30] >= 0) info = S[31] ? 'CANAL ' + (S[30] + 1) + ': esperando' : S[32] ? 'CANAL ' + (S[30] + 1) + ': cuenta' : 'GRABANDO CANAL ' + (S[30] + 1);
   else info = str(43) + (len ? ' · ' + (len / 48000).toFixed(2) + ' s' : ' · vacío');
+  if (monMode === 0 && !(S[12] >= 0 || S[8] || S[9] || S[14] || S[30] >= 0)) info = S[26] ? 'CANALES · loop ' + (S[141] / 1000).toFixed(2) + ' s' : S[4] ? 'PATRÓN · paso ' + (S[6] + 1) + '/' + S[7] : 'salida master · ' + (S[3] || 95) + ' BPM';
   setTxt($('mon-info'), info);
   setTxt($('z-x'), 'x' + zoom);
+  if (monMode === 0 || recording) { drawLive(cv, w, h, dpr, g, recording); monSig = ''; return; }
   if (recording) {   // osciloscopio en vivo (rojo = grabando)
     const pk = new Uint8Array(W.memory.buffer, W.web_scope(0), 200), rc = new Uint8Array(W.memory.buffer, W.web_scope(1), 200);
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
@@ -449,7 +586,10 @@ function drawPads() {
     setCls(p, 'vacio', empty && S[1] === 1);
     setCls(p, 'sel', S[2] === S[1] * 16 + n);
     setCls(p, 'luz', since >= 0 && since < 140);
-    if (p._name !== name) { p._name = name; setTxt(p._nom, name); p._g.innerHTML = glyph(name); }
+    const inst = S[1] === 2, wait = inst && empty && window.d4aBgReady && !window.d4aBgReady();
+    const shown = wait ? 'cargando…' : name;
+    setCls(p, 'espera', wait);
+    if (p._name !== shown + inst) { p._name = shown + inst; setTxt(p._nom, shown); p._g.innerHTML = glyph(name, inst); }
     const md = (mode & 1 ? 'G ' : '') + (mode & 2 ? 'L ' : '') + (mode & 4 ? 'R' : '');
     setTxt(p._modo, md.trim());
     const cv = p._cv, w = cv.clientWidth, h = cv.clientHeight;
@@ -530,7 +670,9 @@ function drawBottom() {
 
 // ---------------------------------------------------------------- tamano y cuadro
 let lastOverlay = -1;
+let lastRect = null, lastCvw = 640;
 function place(rect, sx) {    // rect del canvas (px css dentro de #area); sx = ancho en pixeles del motor
+  lastRect = rect; lastCvw = sx; if ($('hojas')) capasPlace(rect, sx);
   const esc = $('escena'), ui = $('ui');
   esc.style.left = rect.left + 'px'; esc.style.top = rect.top + 'px'; esc.style.width = rect.width + 'px'; esc.style.height = rect.height + 'px';
   const Wd = Math.round(sx * 1.25), s = rect.height / 600;
@@ -555,7 +697,8 @@ function frame() {
 }
 function loop() { try { frame(); } catch (e) { console.error(e); } requestAnimationFrame(loop); }
 return {
-  init(w, a) { W = w; api = a; build(); ready = true; W.web_skin(1); requestAnimationFrame(loop); },
+  capas,
+  init(w, a) { W = w; api = a; build(); capasBuild(); if (lastRect) capasPlace(lastRect, lastCvw); ready = true; W.web_skin(1); requestAnimationFrame(loop); },
   place,
 };
 })();
