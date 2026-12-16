@@ -3,7 +3,7 @@
 // toques, control (gamepad) e importacion / descarga de audios.
 'use strict';
 (() => {
-const VERSION = '28.1';                    // cambia en cada version: el navegador no usa archivos viejos
+const VERSION = '28.2';                    // cambia en cada version: el navegador no usa archivos viejos
 const ROOT = '/mnt/sdcard';
 const KEEP = ROOT + '/';                 // lo que se guarda en el navegador (menos .tmp)
 const $ = (id) => document.getElementById(id);
@@ -327,7 +327,7 @@ function songReady(p) {
   t.append(s, b, x); t.hidden = false;
 }
 const FOLDERS = ['canciones', 'grabaciones', 'muestras', 'pads', 'proyectos', 'sesiones', 'Importados'];
-const modalOpen = () => !$('archivos').hidden;
+const modalOpen = () => !$('archivos').hidden || !!window.d4aModal;
 function showFiles() {
   const box = $('lista'); box.innerHTML = '';
   let any = 0;
@@ -433,6 +433,25 @@ async function fetchOnce(url, onp) {
     return out;
   } catch (e) { onp(-got); throw e; } finally { clearTimeout(timer); }
 }
+// v28.2: lo descargado se guarda en la cache del navegador: la segunda vez abre sin bajar nada.
+// Los paquetes se guardan por su huella (h del manifiesto); el programa por VERSION.
+const CACHE = 'd4a-cache-v1';
+async function cacheGet(key) { try { if (!window.caches) return null; const r = await (await caches.open(CACHE)).match(key); return r ? new Uint8Array(await r.arrayBuffer()) : null; } catch (e) { return null; } }
+function cachePut(key, b) { try { if (window.caches) caches.open(CACHE).then((c) => c.put(key, new Response(b))).catch(() => {}); } catch (e) {} }
+function cacheKey(url, p) { return url + '?' + (p && p.h ? 'h=' + p.h : 'v=' + VERSION); }
+async function cachePrune() {   // borra versiones viejas
+  try {
+    if (!window.caches) return; const c = await caches.open(CACHE);
+    const keep = new Set([cacheKey('d4a.wasm', null), ...man.paquetes.map((p) => cacheKey('sonidos/' + p.nombre, p))].map((k) => new URL(k, location.href).href));
+    for (const r of await c.keys()) if (!keep.has(r.url)) c.delete(r);
+  } catch (e) {}
+}
+async function fetchCached(url, onp, p) {
+  const key = cacheKey(url, p), hit = await cacheGet(key);
+  if (hit && (!p || hit.length === p.bytes)) { onp(hit.length); return hit; }
+  const b = await fetchBytes(url, onp, p && p.bytes);
+  cachePut(key, b); return b;
+}
 async function fetchBytes(url, onp, size) {
   let last;
   for (let t = 1; t <= TRIES; t++) {
@@ -450,13 +469,14 @@ function packInto(k, d) { for (const [path, pk, off, n] of man.archivos) if (pk 
 // terminar cada paquete el motor vuelve a cargar las notas que faltaban en los pads
 let bgQueue = [], instrWanted = false;
 function pendingHit(p) {
-  instrWanted = true;
+  const isKit = p && p.includes('/kits/'); if (!isKit) instrWanted = true;
   if (p && man) {
     const hit = man.archivos.find((a) => ROOT + '/' + a[0] === p);
+    if (hit && isKit) kitWant.add(hit[1]);
     if (hit) { const i = bgQueue.findIndex(([, k]) => k === hit[1]); if (i > 0) bgQueue.unshift(bgQueue.splice(i, 1)[0]); }
   }
   const pct = bgTotal ? Math.floor(bgDone * 100 / bgTotal) : 0;
-  aviso('Instrumento descargándose (' + pct + '%): las notas aparecen en los pads en cuanto llegue.');
+  aviso(isKit ? 'Kit descargándose: los sonidos aparecen en los pads en cuanto llegue.' : 'Instrumento descargándose (' + pct + '%): las notas aparecen en los pads en cuanto llegue.');
 }
 function aviso(msg) {
   const t = $('aviso'); t.innerHTML = '';
@@ -464,17 +484,23 @@ function aviso(msg) {
   const x = document.createElement('button'); x.textContent = '×'; x.className = 'x'; x.onclick = () => (t.hidden = true);
   t.append(s, x); t.hidden = false; clearTimeout(aviso.t); aviso.t = setTimeout(() => (t.hidden = true), 5000);
 }
-async function background() {
-  bgQueue = man.paquetes.map((p, k) => [p, k]).filter(([p]) => p.fondo);
+const kitWant = new Set();
+async function background(skip) {
+  // primero los kits (pequenos), luego los instrumentos
+  bgQueue = man.paquetes.map((p, k) => [p, k]).filter(([p, k]) => p.fondo && !skip.has(k)).sort((a, b) => (b[0].kit ? 1 : 0) - (a[0].kit ? 1 : 0));
   bgTotal = bgQueue.reduce((a, [p]) => a + p.bytes, 0); bgReady = !bgQueue.length;
   const st = $('estado');
   while (bgQueue.length) {
     const [p, k] = bgQueue.shift();
     try {
-      const d = await fetchBytes('sonidos/' + p.nombre, (n) => { bgDone += n; st.textContent = 'instrumentos ' + Math.floor(bgDone * 100 / bgTotal) + '%'; }, p.bytes);
+      const d = await fetchCached('sonidos/' + p.nombre, (n) => { bgDone += n; st.textContent = 'sonidos ' + Math.floor(bgDone * 100 / bgTotal) + '%'; }, p);
       packInto(k, d);
-      if (W && running && W.web_instr_retry) { W.web_instr_retry(); step(); }
-    } catch (e) { st.textContent = 'instrumentos: error (recarga la página)'; console.error(e); return; }
+      if (W && running) {
+        if (kitWant.has(k)) { kitWant.delete(k); W.web_kit_retry(); }
+        else if (W.web_instr_retry) W.web_instr_retry();
+        step();
+      }
+    } catch (e) { st.textContent = 'sonidos: error (recarga la página)'; console.error(e); return; }
   }
   bgReady = true; st.textContent = '';
 }
@@ -485,21 +511,35 @@ async function main() {
   const bar = $('barra'), txt = $('carga-txt');
   try {
     if (location.protocol === 'file:') throw new Error('file');
+    // v28.2: al abrir solo se espera el programa (~0,9 MB) y, si elegiste uno, tu kit. Tu sesion
+    // (IndexedDB) se lee al mismo tiempo. Kits e instrumentos siguen en segundo plano.
+    const t0 = performance.now();
     man = await (await fetch('sonidos/manifiesto.json?v=' + VERSION, { cache: 'no-cache' })).json();
-    const first = man.paquetes.map((p, k) => [p, k]).filter(([p]) => !p.fondo);
-    const total = first.reduce((a, [p]) => a + p.bytes, 0) + 1300000; let got = 0;
-    const prog = (n) => { got += n; bar.style.width = Math.min(100, Math.max(0, got * 100 / total)).toFixed(1) + '%'; txt.textContent = 'cargando ' + (got / 1048576).toFixed(1) + ' / ' + (total / 1048576).toFixed(1) + ' MB'; };
     for (const d of man.carpetas) mkdirsQuiet(ROOT + '/' + d);
     for (const [path, , , n] of man.archivos) { const p = ROOT + '/' + path; mkdirsQuiet(parent(p)); files.set(p, { d: null, n }); }
-    const [bin, ...packs] = await Promise.all([fetchBytes('d4a.wasm', prog), ...first.map(([p]) => fetchBytes('sonidos/' + p.nombre, prog, p.bytes))]);
+    let total = 1000000, got = 0;
+    const prog = (n) => { got += n; bar.style.width = Math.min(100, Math.max(0, got * 100 / total)).toFixed(1) + '%'; txt.textContent = 'cargando ' + (got / 1048576).toFixed(1) + ' MB'; };
+    const first = man.paquetes.map((p, k) => [p, k]).filter(([p]) => !p.fondo);
+    const pWasm = fetchCached('d4a.wasm', prog, null);
+    const pFirst = Promise.all(first.map(([p]) => fetchCached('sonidos/' + p.nombre, prog, p)));
+    const pSes = (async () => { db = await idbSafe(); await restoreSafe(); })();
+    await pSes;
+    // el kit que elegiste la ultima vez
+    const pre = new Set(first.map(([, k]) => k)), extra = [];
+    const kf = files.get(ROOT + '/d4a/kit.txt');
+    if (kf && kf.d) {
+      const name = dec.decode(kf.d).split(/[\r\n]/)[0].trim();
+      const k = man.paquetes.findIndex((p) => p.kit === name);
+      if (k >= 0) { pre.add(k); total += man.paquetes[k].bytes; extra.push(fetchCached('sonidos/' + man.paquetes[k].nombre, prog, man.paquetes[k]).then((d) => packInto(k, d))); }
+    }
+    const [bin, packs] = await Promise.all([pWasm, pFirst, ...extra]);
     first.forEach(([, k], i) => packInto(k, packs[i]));
-    txt.textContent = 'abriendo tu sesión guardada...';
-    db = await idbSafe();
-    await restoreSafe();
+    window.d4aCargaMs = Math.round(performance.now() - t0);
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     const { instance } = await WebAssembly.instantiate(bin, { env });
     W = instance.exports; mem = W.memory;
-    background();
+    background(pre);
+    setTimeout(cachePrune, 20000);
     // el sonido: el navegador lo deja sonar despues del primer toque o tecla (la intro empieza muda si no)
     audioCreate();
     await Promise.race([audioInit(), new Promise((r) => setTimeout(r, 3000))]);

@@ -8,7 +8,7 @@ const K = { ESC: 1, BACK: 14, Y: 21, U: 22, I: 23, O: 24, ENTER: 28, F: 33, G: 3
   INSERT: 110, END: 107, FXR_CH: 200, TR_PLAY: 209, TR_STOP: 210, CH_DEL: 213, TR_PAUSE: 214, SG_PLAY: 215, SG_PAUSE: 216,
   PT_PLAY: 218, PT_PAUSE: 219, PT_STOP: 220, SG_PANEL: 221 };
 let W = null, api = null, S = null, ready = false;
-const dec = new TextDecoder();
+const dec = new TextDecoder(), enc = new TextEncoder();
 const mem8 = () => new Uint8Array(W.memory.buffer);
 const str = (i) => { const p = W.web_str(i), m = mem8(); let e = p; while (m[e]) e++; return dec.decode(m.subarray(p, e)); };
 function act(op, a = 0, b = 0, c = 0) { api.wake(); W.web_act(op, a, b, c); api.step(); }
@@ -91,10 +91,10 @@ function build() {
   <svg width="0" height="0" style="position:absolute"><defs>
     <radialGradient id="g-cromo" cx="35%" cy="28%" r="80%"><stop offset="0" stop-color="#fff"/><stop offset=".25" stop-color="#e3e8ee"/><stop offset=".7" stop-color="#939ca8"/><stop offset="1" stop-color="#4f5762"/></radialGradient>
   </defs></svg>
-  <img id="esc-tl" class="escuadra" src="img/escuadra-tl.png" alt="">
-  <img id="esc-br" class="escuadra" src="img/escuadra-br.png" alt="">
+  <img id="esc-tl" class="escuadra" src="img/escuadra-tl.webp" alt="">
+  <img id="esc-br" class="escuadra" src="img/escuadra-br.webp" alt="">
   <div id="arriba">
-    <div id="marca"><img id="titulo" src="img/titulo.png" alt="D-BRAYE999"><button id="sesion" title="Sesiones: guardar / abrir">sesión · <b>sin nombre</b></button></div>
+    <div id="marca"><img id="titulo" src="img/titulo.webp" alt="D-BRAYE999"><button id="sesion" title="Sesiones: guardar / abrir">sesión · <b>sin nombre</b></button></div>
     <div class="esferas">
       <button class="esfera" id="t-inicio" title="Al inicio del patrón">${I.inicio}</button>
       <button class="esfera play" id="t-play" title="PLAY / PAUSA del patrón">${I.play}</button>
@@ -374,14 +374,68 @@ function drawCanales() {
 }
 
 
+
+// ---------------------------------------------------------------- v28.2: SESIONES (4 ranuras con nombre)
+let sesOpen = false;
+function sesBuild() {
+  const d = el('div', 'hoja', ''); d.id = 'sesiones'; d.hidden = true;
+  d.innerHTML = '<div class="hcab"><h2>SESIONES</h2><button class="hx" id="ses-x" title="Cerrar"></button></div>' +
+    '<p class="ses-ayuda">Guarda tu proyecto completo (pads, patrón, FX, kit y canales) en una de las 4 ranuras. Toca el nombre para cambiarlo.</p>' +
+    '<div id="ses-filas"></div>' +
+    '<div class="ses-pie"><button class="chip" id="ses-nueva">NUEVA VACÍA</button><button class="chip" id="ses-auto">AUTOGUARDADO</button><button class="chip" id="ses-otras">OTRAS / RESPALDO</button></div>';
+  const capa = el('div', '', ''); capa.id = 'sesdlg'; capa.appendChild(d); $('area').appendChild(capa); capasPlace(lastRect || capRect || { left: 0, top: 0, width: 640, height: 480 }, lastCvw);
+  const filas = $('ses-filas');
+  for (let i = 0; i < 4; i++) {
+    const f = el('div', 'ses-fila', '<span class="ses-n">' + (i + 1) + '</span><input class="ses-nom" maxlength="22" spellcheck="false" placeholder="Ranura ' + (i + 1) + '"><span class="ses-info"></span><button class="chip ses-g">GUARDAR</button><button class="chip ses-a">ABRIR</button>');
+    const inp = f.querySelector('input');
+    const commit = () => { if (inp.value !== inp._v) { inp._v = inp.value; sendText(inp.value); act(17, i, 2); setTimeout(sesRefresh, 120); } };
+    inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') inp.blur(); if (e.key === 'Escape') { inp.value = inp._v; inp.blur(); } });
+    inp.addEventListener('blur', commit);
+    click(f.querySelector('.ses-g'), () => {
+      const sl = sesData[i];
+      if (sl && sl.ex && !sl.cur && !f._ok) { f._ok = 1; f.querySelector('.ses-g').textContent = '¿REEMPLAZAR?'; setTimeout(() => { f._ok = 0; sesRefresh(); }, 2500); return; }
+      f._ok = 0; sendText(inp.value); inp._v = inp.value; act(17, i, 0); setTimeout(sesRefresh, 150);
+    });
+    click(f.querySelector('.ses-a'), () => { if (!sesData[i] || !sesData[i].ex) return; act(17, i, 1); sesClose(); });
+    filas.appendChild(f);
+  }
+  click($('ses-x'), sesClose);
+  click($('ses-nueva'), () => { const b = $('ses-nueva'); if (!b._ok) { b._ok = 1; b.textContent = '¿SEGURO? (queda respaldo)'; setTimeout(() => { b._ok = 0; b.textContent = 'NUEVA VACÍA'; }, 2500); return; } b._ok = 0; b.textContent = 'NUEVA VACÍA'; act(18, 0); sesClose(); });
+  click($('ses-auto'), () => { act(18, 1); setTimeout(sesRefresh, 120); });
+  click($('ses-otras'), () => { sesClose(); act(18, 2); });
+  window.addEventListener('keydown', (e) => { if (sesOpen && e.key === 'Escape' && e.target.tagName !== 'INPUT') { e.preventDefault(); sesClose(); } }, true);
+}
+function sendText(t) { const b = enc.encode((t || '').slice(0, 40)); const m = new Uint8Array(W.memory.buffer, W.web_text_buf(), 64); m.fill(0); m.set(b.subarray(0, 62)); }
+let sesData = [];
+function sesRefresh() {
+  if (!sesOpen) return;
+  const lines = dec.decode(new Uint8Array(W.memory.buffer, W.web_slots(), 512)).split('\0')[0].split('\n');
+  sesData = lines.slice(0, 4).map((l) => { const f = l.split('\t'); return { ex: f[0] === '1', t: f[1] || '', bpm: +f[2] || 0, cur: f[3] === '1' }; });
+  const g = (lines[4] || '').split('\t');
+  const filas = $('ses-filas').children;
+  sesData.forEach((sl, i) => {
+    const f = filas[i], inp = f.querySelector('input');
+    if (document.activeElement !== inp) { inp.value = sl.t; inp._v = sl.t; }
+    f.classList.toggle('actual', sl.cur); f.classList.toggle('vacia', !sl.ex);
+    f.querySelector('.ses-info').textContent = sl.cur ? 'ACTUAL' : sl.ex ? (sl.bpm ? sl.bpm + ' BPM' : 'guardada') : 'vacía';
+    if (!f._ok) f.querySelector('.ses-g').textContent = 'GUARDAR';
+    f.querySelector('.ses-a').disabled = !sl.ex;
+  });
+  $('ses-auto').textContent = 'AUTOGUARDADO ' + (g[0] === '1' ? 'SÍ' : 'NO');
+  $('ses-auto').classList.toggle('on', g[0] === '1');
+  if (g[1] === '1') setTimeout(sesRefresh, 300);
+}
+function sesShow() { sesOpen = true; window.d4aModal = true; $('sesiones').hidden = false; $('velo').classList.add('on'); sesRefresh(); }
+function sesClose() { if (!sesOpen) return; const a = document.activeElement; if (a && a.blur) a.blur(); sesOpen = false; window.d4aModal = false; $('sesiones').hidden = true; if (lastOverlay !== 1) $('velo').classList.remove('on'); }
+
 // ---------------------------------------------------------------- v28.1: menus y editores del motor
 // El motor dice donde va cada ventana y cada texto; aqui se dibujan con el vidrio y la letra de la
 // interfaz. Las zonas de toque siguen siendo las del motor (el canvas transparente queda encima).
 let capHash = -1, capRect = null, capCvw = 640, capFont = false;
 function capasPlace(rect, cvw) {
   capRect = rect; capCvw = cvw;
-  for (const id of ['hojas', 'letras']) { const e = $(id); if (!e) continue; e.style.left = rect.left + 'px'; e.style.top = rect.top + 'px'; e.style.width = rect.width + 'px'; e.style.height = rect.height + 'px'; }
-  const h = $('hojas'); if (h) h.style.setProperty('--k', rect.width / cvw);
+  for (const id of ['hojas', 'letras', 'sesdlg']) { const e = $(id); if (!e) continue; e.style.left = rect.left + 'px'; e.style.top = rect.top + 'px'; e.style.width = rect.width + 'px'; e.style.height = rect.height + 'px'; }
+  for (const id of ['hojas', 'sesdlg']) { const h = $(id); if (h) h.style.setProperty('--k', rect.width / cvw); }
   capHash = -1;
 }
 function capasBuild() {
@@ -688,17 +742,18 @@ function frame() {
   if (ov !== lastOverlay) {
     lastOverlay = ov;
     $('escena').hidden = ov === 2;
-    $('velo').classList.toggle('on', ov === 1);
+    $('velo').classList.toggle('on', ov === 1 || sesOpen);
     $('pantalla').classList.toggle('libre', ov === 0);
   }
   if (ov === 2) return;
+  if (S[147]) sesShow();
   drawTop(); drawMonitor(); drawPads(); drawBottom(); drawKnobs();
   if (fxTab === 'CH') drawCanales();
 }
 function loop() { try { frame(); } catch (e) { console.error(e); } requestAnimationFrame(loop); }
 return {
   capas,
-  init(w, a) { W = w; api = a; build(); capasBuild(); if (lastRect) capasPlace(lastRect, lastCvw); ready = true; W.web_skin(1); requestAnimationFrame(loop); },
+  init(w, a) { W = w; api = a; build(); capasBuild(); sesBuild(); if (lastRect) capasPlace(lastRect, lastCvw); ready = true; W.web_skin(1); requestAnimationFrame(loop); },
   place,
 };
 })();
